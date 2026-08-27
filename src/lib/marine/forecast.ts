@@ -1,5 +1,5 @@
 import tzLookup from "tz-lookup";
-import { fetchForecast, fetchMarine, UpstreamError, currentCycle } from "./openmeteo";
+import { fetchForecast, fetchMarine, UpstreamError } from "./openmeteo";
 import { resolveTides, type TideBlock, type Unavailable } from "./tides/service";
 import { computeSun, computeMoon } from "./astro";
 import { conditionText } from "./weathercode";
@@ -63,6 +63,10 @@ export async function buildConditions(opts: ConditionsOptions) {
   const tile = snapToTile(lat, lon);
   const notices: Notice[] = [];
   const usedSources = new Set<string>();
+  // The model cycle the served data actually belongs to. Recomputing it at
+  // serialisation time instead would let a request that straddles a cycle boundary
+  // report a run the payload did not come from.
+  let modelRun: string | null = null;
 
   let timezone = "UTC";
   try {
@@ -99,6 +103,7 @@ export async function buildConditions(opts: ConditionsOptions) {
   if (weatherRes.status === "fulfilled" && weatherRes.value) {
     const { data, stale, cycle } = weatherRes.value;
     usedSources.add("om");
+    modelRun = cycle;
     if (stale) {
       notices.push({
         code: "stale_model",
@@ -150,14 +155,14 @@ export async function buildConditions(opts: ConditionsOptions) {
         wind_bearing: series(data.hourly.wind_direction_10m),
       };
     }
-    void cycle;
   } else if (wantWeather) {
     body.current = unavailableBlock(weatherRes);
     body.hourly = unavailableBlock(weatherRes);
   }
 
   if (marineRes.status === "fulfilled" && marineRes.value) {
-    const { data } = marineRes.value;
+    const { data, cycle } = marineRes.value;
+    modelRun ??= cycle;
     const h = data.hourly ?? {};
     const waveHeights = series(h.wave_height);
     // Wave models mask land, so an inland or sheltered coordinate legitimately comes back
@@ -230,7 +235,12 @@ export async function buildConditions(opts: ConditionsOptions) {
   }
 
   body.sources = Object.fromEntries(
-    [...usedSources].map((k) => [k, { ...SOURCES[k as keyof typeof SOURCES], model_run: k.startsWith("om") ? currentCycle(now) : undefined }])
+    [...usedSources].map((k) => [
+      k,
+      k.startsWith("om")
+        ? { ...SOURCES[k as keyof typeof SOURCES], model_run: modelRun }
+        : SOURCES[k as keyof typeof SOURCES],
+    ])
   );
   body.notices = notices;
   body.disclaimer = "Not for navigation.";
@@ -246,11 +256,41 @@ function applyOrNull(
   return v === null ? null : fn(v, units);
 }
 
-// Regular timesteps are emitted as t0 + step + n rather than a full time array. For 48
-// hourly entries that removes about 1.2 KB of redundant ISO strings the client can derive.
-function timeAxis(times: string[] | undefined, stepS: number) {
-  if (!times || times.length === 0) return { t0: null, step_s: stepS, n: 0 };
-  return { t0: `${times[0]}Z`.replace("ZZ", "Z"), step_s: stepS, n: times.length };
+// Open-Meteo with timezone=UTC returns "2026-08-27T15:00" — no zone marker at all.
+// Parsing that as local time is a bug that only manifests outside UTC, so the Z is always
+// added explicitly rather than left to the runtime's default.
+export function toIsoUtc(t: string): string {
+  return t.endsWith("Z") ? t : `${t}Z`;
+}
+
+// Regular timesteps are emitted as t0 + step + n rather than a full time array, which
+// removes about 1.2 KB of derivable ISO strings from a 48-hour response.
+//
+// But that is a LOSSY transform on data we do not control: if the upstream ever returns a
+// coarser resolution for part of a range, or a gap, then t0 + step would silently describe
+// the wrong instants — every value shifted onto a wrong timestamp, with nothing in the
+// response to reveal it. So the assumption is verified rather than trusted, and when it
+// does not hold we pay the bytes and emit the real array.
+export function timeAxis(times: string[] | undefined, expectedStepS: number) {
+  if (!times || times.length === 0) return { t0: null, step_s: expectedStepS, n: 0 };
+
+  const iso = times.map(toIsoUtc);
+  const t0 = iso[0];
+  if (iso.length === 1) return { t0, step_s: expectedStepS, n: 1 };
+
+  const stepMs = Date.parse(iso[1]) - Date.parse(iso[0]);
+  let regular = Number.isFinite(stepMs) && stepMs > 0;
+  if (regular) {
+    for (let i = 2; i < iso.length; i++) {
+      if (Date.parse(iso[i]) - Date.parse(iso[i - 1]) !== stepMs) {
+        regular = false;
+        break;
+      }
+    }
+  }
+
+  if (!regular) return { t0, step_s: null, n: iso.length, time: iso };
+  return { t0, step_s: Math.round(stepMs / 1000), n: iso.length };
 }
 
 function unavailableBlock(res: PromiseSettledResult<unknown>): Unavailable {

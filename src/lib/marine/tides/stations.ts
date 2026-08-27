@@ -41,6 +41,34 @@ export function confidenceFor(station: Station): Confidence {
 // Key is the tile the request falls in; value is the station id to force.
 const STATION_OVERRIDES: Record<string, string> = {};
 
+export function normaliseLongitude(lon: number): number {
+  return ((((lon + 180) % 360) + 360) % 360) - 180;
+}
+
+// Longitude bounds for a search box, handling the antimeridian.
+//
+// A naive `lon between west and east` matches nothing once the box crosses +/-180: at
+// lon 179.9 the raw range is 178.4..181.4, which excludes a station at -179.5 that is
+// actually only ~60 km away. That is not hypothetical — CO-OPS operates Aleutian and
+// western Pacific stations either side of the antimeridian, so without this the API
+// would report "no tide station nearby" at exactly the places it should be most useful.
+// When the box wraps, both bounds are normalised and the caller ORs the two halves.
+export function longitudeBox(
+  lon: number,
+  degLon: number
+): { west: number; east: number; wraps: boolean } {
+  const west = lon - degLon;
+  const east = lon + degLon;
+  // A box wider than the whole globe cannot meaningfully wrap; clamp it instead.
+  if (degLon >= 180) return { west: -180, east: 180, wraps: false };
+  const wraps = west < -180 || east > 180;
+  return {
+    west: wraps ? normaliseLongitude(west) : west,
+    east: wraps ? normaliseLongitude(east) : east,
+    wraps,
+  };
+}
+
 export async function findNearestStation(
   lat: number,
   lon: number,
@@ -53,13 +81,18 @@ export async function findNearestStation(
   // microseconds, so a spatial extension would be machinery for no gain.
   const degLat = MAX_STATION_DISTANCE_M / 111_320;
   const degLon = degLat / Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+  const box = longitudeBox(lon, degLon);
+
+  // The clause is chosen from a boolean we computed, never from input, so there is no
+  // injection surface here.
+  const lonClause = box.wraps ? "(lon >= $3 or lon <= $4)" : "lon between $3 and $4";
 
   const { rows } = await db().query(
     `select id, name, lat, lon, station_type, reference_station_id, mllw_to_msl_m
      from tide_stations
      where ($5::text is not null and id = $5)
-        or (lat between $1 and $2 and lon between $3 and $4)`,
-    [lat - degLat, lat + degLat, lon - degLon, lon + degLon, forced ?? null]
+        or (lat between $1 and $2 and ${lonClause})`,
+    [lat - degLat, lat + degLat, box.west, box.east, forced ?? null]
   );
 
   let best: Station | null = null;

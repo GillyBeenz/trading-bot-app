@@ -7,6 +7,8 @@ import { reconstruct, findEvents } from "../src/lib/marine/tides/harmonic.ts";
 import { toUV, fromUV, meanVector, bearingDelta } from "../src/lib/marine/vectors.ts";
 import { haversineM, snapToTile, bearingToCardinal } from "../src/lib/marine/geo.ts";
 import { computeSun, computeMoon } from "../src/lib/marine/astro.ts";
+import { longitudeBox, normaliseLongitude } from "../src/lib/marine/tides/stations.ts";
+import { timeAxis, toIsoUtc } from "../src/lib/marine/forecast.ts";
 
 // ---------------------------------------------------------------------------
 // Constituent table
@@ -282,4 +284,107 @@ test("a full moon is named and illuminated as one", () => {
   const moon = computeMoon(new Date(Date.UTC(2026, 7, 28, 9, 19)), 0, 0);
   assert.ok(moon.illumination > 0.98, `illumination ${moon.illumination}`);
   assert.equal(moon.phase_name, "full");
+});
+
+// ---------------------------------------------------------------------------
+// Longitude boxes across the antimeridian
+// ---------------------------------------------------------------------------
+
+test("a longitude box that doesn't cross the antimeridian is left alone", () => {
+  const box = longitudeBox(-71.06, 1.5);
+  assert.equal(box.wraps, false);
+  assert.ok(Math.abs(box.west - -72.56) < 1e-9);
+  assert.ok(Math.abs(box.east - -69.56) < 1e-9);
+});
+
+test("a box crossing +180 wraps and normalises both bounds", () => {
+  // Aleutian case: a station at -179.5 is ~60 km from 179.9 and must be found.
+  const box = longitudeBox(179.9, 1.5);
+  assert.equal(box.wraps, true);
+  assert.ok(Math.abs(box.west - 178.4) < 1e-9);
+  assert.ok(Math.abs(box.east - -178.6) < 1e-9, `east ${box.east}`);
+  // The wrapped clause is (lon >= west or lon <= east): -179.5 satisfies the second half.
+  assert.ok(-179.5 <= box.east);
+  // And a station well away from the box must not satisfy either half.
+  assert.ok(!(0 >= box.west || 0 <= box.east));
+});
+
+test("a box crossing -180 wraps the other way", () => {
+  const box = longitudeBox(-179.9, 1.5);
+  assert.equal(box.wraps, true);
+  assert.ok(Math.abs(box.west - 178.6) < 1e-9, `west ${box.west}`);
+  assert.ok(Math.abs(box.east - -178.4) < 1e-9, `east ${box.east}`);
+  assert.ok(179.5 >= box.west);
+});
+
+test("a box wider than the globe clamps instead of wrapping", () => {
+  // Near the poles the cos() term blows the box up; it must not invert into a clause
+  // that matches nothing.
+  const box = longitudeBox(0, 200);
+  assert.equal(box.wraps, false);
+  assert.equal(box.west, -180);
+  assert.equal(box.east, 180);
+});
+
+test("longitude normalisation is stable at the boundaries", () => {
+  assert.equal(normaliseLongitude(181), -179);
+  assert.equal(normaliseLongitude(-181), 179);
+  assert.equal(normaliseLongitude(0), 0);
+  assert.equal(normaliseLongitude(180), -180);
+});
+
+// ---------------------------------------------------------------------------
+// Time axis — the lossy optimisation must verify its own assumption
+// ---------------------------------------------------------------------------
+
+test("upstream timestamps without a zone marker are read as UTC", () => {
+  // Open-Meteo returns "2026-08-27T15:00". Parsed as local time this shifts the whole
+  // series by the server's offset — a bug that never shows up on a UTC machine.
+  assert.equal(toIsoUtc("2026-08-27T15:00"), "2026-08-27T15:00Z");
+  assert.equal(toIsoUtc("2026-08-27T15:00Z"), "2026-08-27T15:00Z");
+  assert.equal(
+    Date.parse(toIsoUtc("2026-08-27T15:00")),
+    Date.UTC(2026, 7, 27, 15, 0, 0)
+  );
+});
+
+test("regular hourly timestamps collapse to t0 + step + n", () => {
+  const axis = timeAxis(
+    ["2026-08-27T15:00", "2026-08-27T16:00", "2026-08-27T17:00"],
+    3600
+  );
+  assert.equal(axis.t0, "2026-08-27T15:00Z");
+  assert.equal(axis.step_s, 3600);
+  assert.equal(axis.n, 3);
+  assert.ok(!("time" in axis), "regular series must not carry a redundant time array");
+});
+
+test("an irregular series keeps its timestamps rather than lying about them", () => {
+  // If the upstream ever switches resolution mid-range, t0 + step would place every
+  // value on a wrong instant with nothing in the response to reveal it.
+  const axis = timeAxis(
+    ["2026-08-27T15:00", "2026-08-27T16:00", "2026-08-27T19:00"],
+    3600
+  );
+  assert.equal(axis.step_s, null);
+  assert.equal(axis.n, 3);
+  assert.deepEqual((axis as { time?: string[] }).time, [
+    "2026-08-27T15:00Z",
+    "2026-08-27T16:00Z",
+    "2026-08-27T19:00Z",
+  ]);
+});
+
+test("a three-hourly series reports its real step, not the expected one", () => {
+  const axis = timeAxis(
+    ["2026-08-27T15:00", "2026-08-27T18:00", "2026-08-27T21:00"],
+    3600
+  );
+  assert.equal(axis.step_s, 10800);
+});
+
+test("an empty series is reported as empty, not as a single null instant", () => {
+  const axis = timeAxis([], 3600);
+  assert.equal(axis.t0, null);
+  assert.equal(axis.n, 0);
 });
