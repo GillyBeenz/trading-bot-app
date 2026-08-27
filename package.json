@@ -1,0 +1,36 @@
+{
+  "name": "marine-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Marine & weather point API — weather, wind, wave, tide and sun/moon data per GPS coordinate. Independent product.",
+  "scripts": {
+    "dev": "next dev -p 3300",
+    "build": "next build",
+    "start": "next start -p 3300",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "keys:issue": "tsx --env-file=.env.local scripts/issue-key.ts",
+    "tides:import": "tsx --env-file=.env.local scripts/import-tide-stations.ts",
+    "tides:validate": "tsx --env-file=.env.local scripts/validate-tides.ts",
+    "smoke": "tsx --env-file=.env.local scripts/smoke.ts"
+  },
+  "dependencies": {
+    "@upstash/redis": "^1.34.3",
+    "next": "^16.0.0",
+    "pg": "^8.13.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "suncalc": "^1.9.0",
+    "tz-lookup": "^6.1.25",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.0.2",
+    "@types/suncalc": "^1.9.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
