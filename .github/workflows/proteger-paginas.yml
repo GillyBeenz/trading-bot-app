@@ -1,9 +1,13 @@
 name: Proteger páginas do GitHub Pages
 
 # The repo root serves live Google Play Store compliance pages for an unrelated
-# Android app. Touching them — or removing .nojekyll, which is what keeps Jekyll
-# from trying to build the whole repository — would break a URL an app store
-# listing points at. Cheap guard, converts an accident into a red check.
+# Android app. This guard exists to stop them being changed by accident.
+#
+# It distinguishes *adding* from *modifying or deleting*, because those are not
+# the same act. Adding .nojekyll is the intended change — it is what stops Jekyll
+# trying to build the whole repository — while deleting it puts Jekyll back in
+# charge. An earlier version failed on any path match at all, which meant the
+# guard blocked the very PR that installed .nojekyll.
 
 on:
   pull_request:
@@ -20,15 +24,44 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Recusar alterações aos ficheiros publicados
+      - name: Verificar o que mudou
         run: |
-          echo "::error::Este PR altera ficheiros servidos pelo GitHub Pages."
-          echo ""
-          echo "index.html e privacy-policy.html são as páginas de conformidade da"
-          echo "Play Store de uma app não relacionada, e .nojekyll é o que impede o"
-          echo "Jekyll de tentar construir o repositório inteiro."
-          echo ""
-          echo "Ficheiros alterados:"
-          git diff --name-only origin/${{ github.base_ref }}...HEAD -- \
-            index.html privacy-policy.html .nojekyll
-          exit 1
+          set -euo pipefail
+          BASE="origin/${{ github.base_ref }}"
+
+          # The two published pages must never change in any way: modified,
+          # deleted, or renamed are all failures.
+          PAGINAS=$(git diff --name-only --diff-filter=MDR "$BASE...HEAD" -- \
+            index.html privacy-policy.html)
+
+          # .nojekyll may be added freely; removing it is what breaks Pages.
+          NOJEKYLL=$(git diff --name-only --diff-filter=DR "$BASE...HEAD" -- .nojekyll)
+
+          FALHOU=0
+
+          if [ -n "$PAGINAS" ]; then
+            echo "::error::Este PR altera páginas servidas pelo GitHub Pages."
+            echo ""
+            echo "index.html e privacy-policy.html são as páginas de conformidade da"
+            echo "Play Store de uma app não relacionada. Não devem mudar."
+            echo ""
+            echo "Ficheiros:"
+            echo "$PAGINAS"
+            echo ""
+            FALHOU=1
+          fi
+
+          if [ -n "$NOJEKYLL" ]; then
+            echo "::error::Este PR remove o .nojekyll."
+            echo ""
+            echo "Sem ele o GitHub Pages volta a construir o repositório inteiro com"
+            echo "Jekyll, e um ficheiro com {{ }} passa a poder quebrar o build."
+            echo ""
+            FALHOU=1
+          fi
+
+          if [ "$FALHOU" -eq 1 ]; then
+            exit 1
+          fi
+
+          echo "Nenhuma alteração problemática. Adicionar .nojekyll é permitido."
