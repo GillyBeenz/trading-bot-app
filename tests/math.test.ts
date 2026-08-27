@@ -9,6 +9,9 @@ import { haversineM, snapToTile, bearingToCardinal } from "../src/lib/marine/geo
 import { computeSun, computeMoon } from "../src/lib/marine/astro.ts";
 import { longitudeBox, normaliseLongitude } from "../src/lib/marine/tides/stations.ts";
 import { timeAxis, toIsoUtc } from "../src/lib/marine/forecast.ts";
+import {
+  UNIT_LABELS, convertSpeed, convertHeight, convertTemp, convertPressure, convertSeries,
+} from "../src/lib/marine/units.ts";
 
 // ---------------------------------------------------------------------------
 // Constituent table
@@ -387,4 +390,36 @@ test("an empty series is reported as empty, not as a single null instant", () =>
   const axis = timeAxis([], 3600);
   assert.equal(axis.t0, null);
   assert.equal(axis.n, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Unit presets
+// ---------------------------------------------------------------------------
+
+test("the marine preset is knots with metres and Celsius", () => {
+  // This is the convention real marine users work in, and neither metric nor imperial
+  // produces it — which is exactly why the preset exists.
+  assert.equal(UNIT_LABELS.marine.speed, "kt");
+  assert.equal(UNIT_LABELS.marine.height, "m");
+  assert.equal(UNIT_LABELS.marine.temp, "C");
+
+  assert.equal(convertSpeed(10, "marine"), 19.4);   // m/s -> kt
+  assert.equal(convertHeight(1.5, "marine"), 1.5);  // stays metres
+  assert.equal(convertTemp(22.4, "marine"), 22.4);  // stays Celsius
+  assert.equal(convertPressure(1013.2, "marine"), 1013.2);
+});
+
+test("metric keeps m/s, imperial converts everything", () => {
+  assert.equal(convertSpeed(10, "metric"), 10);
+  assert.equal(convertSpeed(10, "imperial"), 19.4);
+  assert.equal(convertTemp(0, "imperial"), 32);
+  assert.equal(convertHeight(1, "imperial"), 3.28);
+});
+
+test("unit conversion preserves nulls rather than turning them into zero", () => {
+  // An upstream model legitimately returns null for a variable at a given step. A null
+  // that silently became 32 F would be indistinguishable from a real reading.
+  const out = convertSeries([1.5, null, 3.0], convertHeight, "imperial");
+  assert.equal(out[1], null);
+  assert.equal(out[0], 4.92);
 });

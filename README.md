@@ -22,8 +22,13 @@ curl -H "Authorization: Bearer marine_live_..." \
 ```
 
 Parameters: `lat`, `lon` (required); `hours` (1–168, default 48); `units`
-(`metric`|`imperial`); `include` (comma-separated subset of
+(`metric`|`imperial`|`marine`); `include` (comma-separated subset of
 `current,hourly,marine,tides,sun,moon`).
+
+`units=marine` is the convention actual marine users work in — wind in **knots**, waves in
+**metres**, temperature in **Celsius**. Neither metric nor imperial produces that mix, so
+it is a real preset rather than a convenience: metric gives m/s for wind, imperial gives
+feet and Fahrenheit for everything else.
 
 Send `If-None-Match` with the previous `ETag` to get a `304` with no body — the largest
 battery saving available to a polling watch face, and 304s are never billed.

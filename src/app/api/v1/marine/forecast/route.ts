@@ -13,7 +13,7 @@ const querySchema = z.object({
   lat: z.coerce.number().min(-90).max(90),
   lon: z.coerce.number().min(-180).max(180),
   hours: z.coerce.number().int().min(1).max(168).default(48),
-  units: z.enum(["metric", "imperial"]).default("metric"),
+  units: z.enum(["metric", "imperial", "marine"]).default("metric"),
   // Lets a caller drop blocks they don't render. A watch face that shows no tide graph
   // shouldn't pay the latency of a CO-OPS call, and this is also the natural unit for
   // per-block pricing later.
