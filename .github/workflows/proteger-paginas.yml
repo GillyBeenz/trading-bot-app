@@ -1,0 +1,34 @@
+name: Proteger páginas do GitHub Pages
+
+# The repo root serves live Google Play Store compliance pages for an unrelated
+# Android app. Touching them — or removing .nojekyll, which is what keeps Jekyll
+# from trying to build the whole repository — would break a URL an app store
+# listing points at. Cheap guard, converts an accident into a red check.
+
+on:
+  pull_request:
+    paths:
+      - "index.html"
+      - "privacy-policy.html"
+      - ".nojekyll"
+
+jobs:
+  guardar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Recusar alterações aos ficheiros publicados
+        run: |
+          echo "::error::Este PR altera ficheiros servidos pelo GitHub Pages."
+          echo ""
+          echo "index.html e privacy-policy.html são as páginas de conformidade da"
+          echo "Play Store de uma app não relacionada, e .nojekyll é o que impede o"
+          echo "Jekyll de tentar construir o repositório inteiro."
+          echo ""
+          echo "Ficheiros alterados:"
+          git diff --name-only origin/${{ github.base_ref }}...HEAD -- \
+            index.html privacy-policy.html .nojekyll
+          exit 1
