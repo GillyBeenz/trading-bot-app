@@ -256,11 +256,19 @@ function applyOrNull(
   return v === null ? null : fn(v, units);
 }
 
-// Open-Meteo with timezone=UTC returns "2026-08-27T15:00" — no zone marker at all.
-// Parsing that as local time is a bug that only manifests outside UTC, so the Z is always
-// added explicitly rather than left to the runtime's default.
+// Open-Meteo with timezone=UTC returns "2026-08-27T15:00" — no seconds, no zone marker.
+// Two separate problems, both silent:
+//
+// Parsing it without the Z treats it as local time, which only misbehaves off UTC.
+//
+// And appending only the Z gives "2026-08-27T15:00Z", which is valid ISO-8601 but NOT
+// parseable by Java's Instant.parse — ISO_INSTANT requires seconds. Every JVM client
+// (our own Wear OS one included) would need a workaround for a defect of ours. So the
+// timestamp is normalised to full seconds precision here, once, on the server.
 export function toIsoUtc(t: string): string {
-  return t.endsWith("Z") ? t : `${t}Z`;
+  if (t.endsWith("Z")) return t;
+  const withSeconds = /T\d{2}:\d{2}$/.test(t) ? `${t}:00` : t;
+  return `${withSeconds}Z`;
 }
 
 // Regular timesteps are emitted as t0 + step + n rather than a full time array, which

@@ -340,15 +340,19 @@ test("longitude normalisation is stable at the boundaries", () => {
 // Time axis — the lossy optimisation must verify its own assumption
 // ---------------------------------------------------------------------------
 
-test("upstream timestamps without a zone marker are read as UTC", () => {
-  // Open-Meteo returns "2026-08-27T15:00". Parsed as local time this shifts the whole
-  // series by the server's offset — a bug that never shows up on a UTC machine.
-  assert.equal(toIsoUtc("2026-08-27T15:00"), "2026-08-27T15:00Z");
-  assert.equal(toIsoUtc("2026-08-27T15:00Z"), "2026-08-27T15:00Z");
+test("upstream timestamps are normalised to full ISO-8601 instants", () => {
+  // Open-Meteo returns "2026-08-27T15:00" — no seconds, no zone. Parsed as local time it
+  // shifts the whole series by the server's offset, a bug invisible on a UTC machine.
+  // And seconds are not optional in practice: "2026-08-27T15:00Z" is valid ISO-8601 but
+  // Java's Instant.parse rejects it, so every JVM client would need a workaround.
+  assert.equal(toIsoUtc("2026-08-27T15:00"), "2026-08-27T15:00:00Z");
+  assert.equal(toIsoUtc("2026-08-27T15:00:00Z"), "2026-08-27T15:00:00Z");
   assert.equal(
     Date.parse(toIsoUtc("2026-08-27T15:00")),
     Date.UTC(2026, 7, 27, 15, 0, 0)
   );
+  // Matches Java's ISO_INSTANT shape: date, T, HH:MM:SS, Z.
+  assert.match(toIsoUtc("2026-08-27T15:00"), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
 });
 
 test("regular hourly timestamps collapse to t0 + step + n", () => {
@@ -356,7 +360,7 @@ test("regular hourly timestamps collapse to t0 + step + n", () => {
     ["2026-08-27T15:00", "2026-08-27T16:00", "2026-08-27T17:00"],
     3600
   );
-  assert.equal(axis.t0, "2026-08-27T15:00Z");
+  assert.equal(axis.t0, "2026-08-27T15:00:00Z");
   assert.equal(axis.step_s, 3600);
   assert.equal(axis.n, 3);
   assert.ok(!("time" in axis), "regular series must not carry a redundant time array");
@@ -372,9 +376,9 @@ test("an irregular series keeps its timestamps rather than lying about them", ()
   assert.equal(axis.step_s, null);
   assert.equal(axis.n, 3);
   assert.deepEqual((axis as { time?: string[] }).time, [
-    "2026-08-27T15:00Z",
-    "2026-08-27T16:00Z",
-    "2026-08-27T19:00Z",
+    "2026-08-27T15:00:00Z",
+    "2026-08-27T16:00:00Z",
+    "2026-08-27T19:00:00Z",
   ]);
 });
 
